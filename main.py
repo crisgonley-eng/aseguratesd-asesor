@@ -57,6 +57,44 @@ def health() -> dict:
     return {"status": "ok", "gemini_configurado": _key_configurada()}
 
 
+@app.get("/debug/smtp")
+def debug_smtp() -> dict:
+    """Diagnóstico del email: muestra config (sin exponer la clave) y prueba envío."""
+    import smtplib
+    from email.mime.text import MIMEText
+
+    email = os.getenv("SMTP_EMAIL", "").strip()
+    password = os.getenv("SMTP_PASSWORD", "").strip()
+    to = os.getenv("SMTP_TO", email).strip()
+
+    info = {
+        "SMTP_EMAIL": email,
+        "SMTP_PASSWORD_set": bool(password),
+        "SMTP_PASSWORD_len": len(password),
+        "SMTP_TO": to,
+    }
+
+    if not email or not password:
+        info["test"] = "SIN_CREDENCIALES"
+        return info
+
+    msg = MIMEText("Prueba de diagnóstico desde Render")
+    msg["Subject"] = "Diagnóstico SMTP - Asegúrate SD"
+    msg["From"] = email
+    msg["To"] = to
+    try:
+        server = smtplib.SMTP("smtp.gmail.com", 587, timeout=15)
+        server.starttls()
+        server.login(email, password)
+        server.sendmail(email, [to], msg.as_string())
+        server.quit()
+        info["test"] = "ENVIADO_OK"
+    except Exception as e:  # pragma: no cover
+        info["test"] = f"ERROR: {type(e).__name__}: {e}"
+
+    return info
+
+
 @app.post("/api/chat")
 def chat_endpoint(request: ChatRequest):
     if not _key_configurada():
