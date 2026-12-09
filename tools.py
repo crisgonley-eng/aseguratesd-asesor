@@ -1,5 +1,8 @@
 # tools.py
 import os
+import smtplib
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
 
 import requests
 
@@ -62,6 +65,45 @@ def _notificar_whatsapp(nombre: str, telefono: str, ramo: str, detalles: str) ->
         return {"enviado": False, "error": str(exc)}
 
 
+def _notificar_email(nombre: str, telefono: str, ramo: str, detalles: str) -> dict:
+    """Envía la notificación del lead al correo del asesor.
+
+    No usa token y no expira (a diferencia de WhatsApp).
+    """
+    email = os.getenv("SMTP_EMAIL", "").strip()
+    password = os.getenv("SMTP_PASSWORD", "").strip()
+    to = os.getenv("SMTP_TO", email).strip()
+
+    if not email or not password:
+        return {"enviado": False, "motivo": "sin_credenciales_email"}
+
+    asunto = f"🔔 Nuevo lead de Asegúrate SD: {nombre} - {ramo}"
+    cuerpo = (
+        f"Nuevo lead registrado por Sofía:\n\n"
+        f"👤 Nombre: {nombre}\n"
+        f"📱 Teléfono: {telefono}\n"
+        f"🛡️ Ramo: {ramo}\n"
+        f"📝 Detalles: {detalles}\n\n"
+        f"Revísalo en el panel: https://aseguratesd-asesor.onrender.com/admin\n"
+    )
+    msg = MIMEMultipart()
+    msg["From"] = email
+    msg["To"] = to
+    msg["Subject"] = asunto
+    msg.attach(MIMEText(cuerpo, "plain", "utf-8"))
+
+    try:
+        server = smtplib.SMTP("smtp.gmail.com", 587, timeout=20)
+        server.starttls()
+        server.login(email, password)
+        server.sendmail(email, [to], msg.as_string())
+        server.quit()
+        return {"enviado": True}
+    except Exception as exc:  # pragma: no cover - fallos de red
+        print(f"[Email] error: {exc}")
+        return {"enviado": False, "error": str(exc)}
+
+
 def registrar_lead_cotizacion(
     nombre_completo: str,
     telefono_whatsapp: str,
@@ -98,8 +140,8 @@ def registrar_lead_cotizacion(
         f"{nombre_completo} | {telefono_whatsapp} | {ramo_interes}"
     )
 
-    # 2) Notificar al asesor por WhatsApp (si hay credenciales).
-    notif = _notificar_whatsapp(
+    # 2) Notificar al asesor por email (canal único, sin token, no expira).
+    notif_email = _notificar_email(
         nombre_completo, telefono_whatsapp, ramo_interes, detalles_perfilamiento
     )
 
@@ -107,7 +149,7 @@ def registrar_lead_cotizacion(
         "status": "success",
         "mensaje": "Lead registrado correctamente. Un asesor contactará al cliente.",
         "lead_id": lead_id,
-        "whatsapp_notificado": notif.get("enviado", False),
+        "email_notificado": notif_email.get("enviado", False),
     }
 
 
