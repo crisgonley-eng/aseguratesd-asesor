@@ -59,36 +59,43 @@ def health() -> dict:
 
 @app.get("/debug/smtp")
 def debug_smtp() -> dict:
-    """Diagnóstico del email: muestra config (sin exponer la clave) y prueba envío."""
-    import smtplib
-    from email.mime.text import MIMEText
+    """Diagnóstico del email vía Resend: muestra config y prueba envío."""
+    import requests as _req
 
-    email = os.getenv("SMTP_EMAIL", "").strip()
-    password = os.getenv("SMTP_PASSWORD", "").strip()
-    to = os.getenv("SMTP_TO", email).strip()
+    api_key = os.getenv("RESEND_API_KEY", "").strip()
+    to = os.getenv("SMTP_TO", "crisgonley@gmail.com").strip()
 
     info = {
-        "SMTP_EMAIL": email,
-        "SMTP_PASSWORD_set": bool(password),
-        "SMTP_PASSWORD_len": len(password),
+        "RESEND_API_KEY_set": bool(api_key),
+        "RESEND_API_KEY_len": len(api_key),
         "SMTP_TO": to,
     }
 
-    if not email or not password:
-        info["test"] = "SIN_CREDENCIALES"
+    if not api_key:
+        info["test"] = "SIN_API_KEY"
         return info
 
-    msg = MIMEText("Prueba de diagnóstico desde Render")
-    msg["Subject"] = "Diagnóstico SMTP - Asegúrate SD"
-    msg["From"] = email
-    msg["To"] = to
     try:
-        server = smtplib.SMTP("smtp.gmail.com", 587, timeout=15)
-        server.starttls()
-        server.login(email, password)
-        server.sendmail(email, [to], msg.as_string())
-        server.quit()
-        info["test"] = "ENVIADO_OK"
+        resp = _req.post(
+            "https://api.resend.com/emails",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "from": "Asegúrate SD <onboarding@resend.dev>",
+                "to": [to],
+                "subject": "Diagnóstico email - Asegúrate SD",
+                "text": "Prueba de diagnóstico desde Render (Resend)",
+            },
+            timeout=20,
+        )
+        info["status_http"] = resp.status_code
+        info["test"] = (
+            "ENVIADO_OK"
+            if resp.status_code in (200, 201, 202)
+            else f"ERROR: {resp.text[:300]}"
+        )
     except Exception as e:  # pragma: no cover
         info["test"] = f"ERROR: {type(e).__name__}: {e}"
 
