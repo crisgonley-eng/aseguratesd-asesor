@@ -1,8 +1,5 @@
 # tools.py
 import os
-import smtplib
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 
 import requests
 
@@ -66,16 +63,16 @@ def _notificar_whatsapp(nombre: str, telefono: str, ramo: str, detalles: str) ->
 
 
 def _notificar_email(nombre: str, telefono: str, ramo: str, detalles: str) -> dict:
-    """Envía la notificación del lead al correo del asesor.
+    """Envía la notificación del lead al correo del asesor vía Resend (HTTPS).
 
-    No usa token y no expira (a diferencia de WhatsApp).
+    Usa la API de Resend (HTTPS), que sí funciona en el plan gratis de Render
+    (el SMTP directo está bloqueado en el plan free).
     """
-    email = os.getenv("SMTP_EMAIL", "").strip()
-    password = os.getenv("SMTP_PASSWORD", "").strip()
-    to = os.getenv("SMTP_TO", email).strip()
+    api_key = os.getenv("RESEND_API_KEY", "").strip()
+    to = os.getenv("SMTP_TO", "crisgonley@gmail.com").strip()
 
-    if not email or not password:
-        return {"enviado": False, "motivo": "sin_credenciales_email"}
+    if not api_key:
+        return {"enviado": False, "motivo": "sin_api_key_resend"}
 
     asunto = f"🔔 Nuevo lead de Asegúrate SD: {nombre} - {ramo}"
     cuerpo = (
@@ -86,21 +83,28 @@ def _notificar_email(nombre: str, telefono: str, ramo: str, detalles: str) -> di
         f"📝 Detalles: {detalles}\n\n"
         f"Revísalo en el panel: https://aseguratesd-asesor.onrender.com/admin\n"
     )
-    msg = MIMEMultipart()
-    msg["From"] = email
-    msg["To"] = to
-    msg["Subject"] = asunto
-    msg.attach(MIMEText(cuerpo, "plain", "utf-8"))
 
     try:
-        server = smtplib.SMTP("smtp.gmail.com", 587, timeout=20)
-        server.starttls()
-        server.login(email, password)
-        server.sendmail(email, [to], msg.as_string())
-        server.quit()
-        return {"enviado": True}
+        resp = requests.post(
+            "https://api.resend.com/emails",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "from": "Asegúrate SD <onboarding@resend.dev>",
+                "to": [to],
+                "subject": asunto,
+                "text": cuerpo,
+            },
+            timeout=20,
+        )
+        ok = resp.status_code in (200, 201, 202)
+        if not ok:
+            print(f"[Email] error {resp.status_code}: {resp.text[:300]}")
+        return {"enviado": ok, "status_http": resp.status_code}
     except Exception as exc:  # pragma: no cover - fallos de red
-        print(f"[Email] error: {exc}")
+        print(f"[Email] excepción: {exc}")
         return {"enviado": False, "error": str(exc)}
 
 
